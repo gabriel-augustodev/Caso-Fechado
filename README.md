@@ -105,7 +105,7 @@ flutter pub get
 flutter run
 ```
 
-> **Nota sobre JDK no Android:** o arquivo `android/gradle.properties` aponta atualmente para `C:/Program Files/Java/jdk-17`. Se o seu JDK estiver em outro caminho (ou no Linux/macOS), ajuste `org.gradle.java.home` ou remova a linha e configure com `flutter config --jdk-dir=<caminho-do-jdk>`.
+> **Nota sobre JDK no Android:** se o Flutter detectar um JDK antigo (ex.: 11) em vez do JDK 17+, configure com `flutter config --jdk-dir=<caminho-do-jdk>`.
 
 ### Testes e análise
 

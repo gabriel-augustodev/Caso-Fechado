@@ -42,6 +42,15 @@ class GameEngine extends ChangeNotifier {
   /// Parentes do herdeiro.
   List<int> family = [];
 
+  /// Nomes da última partida (preservados ao reiniciar).
+  List<String> lastNames = [];
+
+  /// Testemunha que olhou na noite atual (só avisada aos vilões se sobreviver).
+  int? witnessRevealed;
+
+  /// Diário da mansão com todos os relatórios de amanhecer e vereditos.
+  List<String> history = [];
+
   String? privateResult;
   String report = '';
   String? winner;
@@ -108,6 +117,7 @@ class GameEngine extends ChangeNotifier {
       family = others.take(2).toList();
     }
 
+    lastNames = List.unmodifiable(names);
     day = 1;
     winner = null;
     nightPicks.clear();
@@ -116,10 +126,12 @@ class GameEngine extends ChangeNotifier {
     notes.clear();
     silenced.clear();
     poisoned.clear();
+    history.clear();
     jailed = null;
     medicLast = null;
     medicSelfUsed = false;
     bullyLast = null;
+    witnessRevealed = null;
     _begin(Phase.reveal);
   }
 
@@ -138,7 +150,10 @@ class GameEngine extends ChangeNotifier {
     turn = 0;
     covered = true;
     privateResult = null;
-    if (p == Phase.night) nightPicks.clear();
+    if (p == Phase.night) {
+      nightPicks.clear();
+      witnessRevealed = null;
+    }
     if (p == Phase.vote) {
       votes.clear();
       voteWeight.clear();
@@ -275,11 +290,7 @@ class GameEngine extends ChangeNotifier {
           'Um destes é o assassino: ${suspects.map((p) => p.name).join(', ')}.';
     }
 
-    for (var i = 0; i < players.length; i++) {
-      if (players[i].alive && players[i].role.vilao) {
-        _addNote(i, '😨 A testemunha assustada é ${me.name}!');
-      }
-    }
+    witnessRevealed = order[turn];
     notifyListeners();
   }
 
@@ -335,18 +346,28 @@ class GameEngine extends ChangeNotifier {
       }
     });
 
+    // Se o médico não agiu nesta noite (ex.: estava preso), libera repetir o alvo anterior.
+    if (save == null) medicLast = null;
+
     final deaths = <String>[];
     final extras = <String>[];
 
-    // 1) Veneno da noite anterior (o antídoto é a proteção do médico).
+    // 1) Veneno da noite anterior (o antídoto é a proteção do médico; a cadeia adia o efeito).
+    final stillPoisoned = <int>{};
     for (final p in poisoned.toList()) {
       if (!players[p].alive) continue;
       if (save == p) continue;
+      if (p == jailed) {
+        stillPoisoned.add(p);
+        continue;
+      }
       players[p].alive = false;
       deaths.add('🧪 ${players[p].name} morreu envenenado(a). '
           'Era: ${players[p].role.nome}.');
     }
-    poisoned.clear();
+    poisoned
+      ..clear()
+      ..addAll(stillPoisoned);
 
     // 2) Esposa infiel que dormiu com o assassino.
     visits.forEach((e, h) {
@@ -392,6 +413,17 @@ class GameEngine extends ChangeNotifier {
 
     if (deaths.isEmpty) deaths.add('Noite tranquila. Ninguém morreu.');
 
+    // 3.5) Testemunha assustada: só denuncia seu nome se sobreviver à noite.
+    if (witnessRevealed != null && players[witnessRevealed!].alive) {
+      final wName = players[witnessRevealed!].name;
+      for (var i = 0; i < players.length; i++) {
+        if (players[i].alive && players[i].role.vilao) {
+          _addNote(i, '😨 A testemunha assustada é $wName!');
+        }
+      }
+    }
+    witnessRevealed = null;
+
     // 4) Vigia: quem visitou a casa observada.
     final w = watch;
     final wr = watcher;
@@ -419,10 +451,10 @@ class GameEngine extends ChangeNotifier {
           'a menos que o médico te proteja. Avise-o!');
     }
 
-    // 6) Chantagista.
+    // 6) Chantagista (a cadeia também protege contra ameaça).
     silenced.clear();
     final s = silence;
-    if (s != null && players[s].alive) {
+    if (s != null && players[s].alive && s != jailed) {
       silenced.add(s);
       extras.add('🤐 ${players[s].name} recebeu uma ameaça e ficará calado hoje.');
     }
@@ -442,6 +474,7 @@ class GameEngine extends ChangeNotifier {
     jailed = null;
 
     report = [...deaths, ...extras].join('\n\n');
+    history.add('Noite $day\n$report');
     _after(Phase.dawn);
   }
 
@@ -457,14 +490,17 @@ class GameEngine extends ChangeNotifier {
       final max = tally.values.reduce((a, b) => a > b ? a : b);
       final top = tally.entries.where((e) => e.value == max).map((e) => e.key);
       if (top.length == 1) {
-        final p = players[top.first];
+        final out = top.first;
+        final p = players[out];
         p.alive = false;
+        if (jailed == out) jailed = null;
         report = '${p.name} foi preso pela maioria dos votos. Era: ${p.role.nome}.';
       } else {
         report = 'Empate! Ninguém foi preso.';
       }
     }
     silenced.clear();
+    history.add('Dia $day · Veredito\n$report');
     day++;
     _after(Phase.voteResult);
   }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../game/engine.dart';
 import '../game/models.dart';
@@ -22,8 +23,8 @@ class GameRoot extends StatelessWidget {
           Phase.reveal => _reveal(e),
           Phase.night => _night(e),
           Phase.vote => _vote(e),
-          Phase.dawn || Phase.voteResult => _report(e),
-          Phase.end => _end(e),
+          Phase.dawn || Phase.voteResult => _report(context, e),
+          Phase.end => _end(context, e),
         };
 
         final key =
@@ -194,8 +195,15 @@ Widget _handoff(Player me, String button, VoidCallback onTap) {
     children: [
       PopIn(child: PlayerAvatar(name: me.name, size: 120)),
       const SizedBox(height: 24),
-      const Text('Passe o celular para',
-          style: TextStyle(fontSize: 18, color: Colors.white70)),
+      const Text(
+        'Passe o celular para',
+        style: TextStyle(
+          fontSize: 18,
+          fontWeight: FontWeight.w700,
+          color: Colors.white,
+          shadows: [Shadow(color: Color(0x99000000), offset: Offset(0, 2), blurRadius: 4)],
+        ),
+      ),
       const SizedBox(height: 6),
       Text(me.name, style: titulo(40), textAlign: TextAlign.center),
       const SizedBox(height: 32),
@@ -239,8 +247,17 @@ class _Setup extends StatefulWidget {
 }
 
 class _SetupState extends State<_Setup> {
-  final _controllers = List.generate(
-      5, (i) => TextEditingController(text: 'Jogador ${i + 1}'));
+  late final List<TextEditingController> _controllers;
+
+  @override
+  void initState() {
+    super.initState();
+    final saved = widget.engine.lastNames;
+    _controllers = saved.isNotEmpty
+        ? [for (final n in saved) TextEditingController(text: n)]
+        : List.generate(
+            5, (i) => TextEditingController(text: 'Jogador ${i + 1}'));
+  }
 
   @override
   void dispose() {
@@ -261,6 +278,16 @@ class _SetupState extends State<_Setup> {
       );
       return;
     }
+    final seen = <String>{};
+    final hasDuplicate = names.any((n) => !seen.add(n.toLowerCase()));
+    if (hasDuplicate) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Existem nomes duplicados. Use nomes diferentes para cada jogador.'),
+        ),
+      );
+      return;
+    }
     widget.engine.start(names);
   }
 
@@ -268,15 +295,24 @@ class _SetupState extends State<_Setup> {
   Widget build(BuildContext context) {
     return Column(
       children: [
-        const Text('🔍', style: TextStyle(fontSize: 56)),
-        Text('CASO FECHADO', style: titulo(34)),
+        const Text('🔍', style: TextStyle(fontSize: 52)),
+        Text('CASO FECHADO', style: titulo(32)),
         const SizedBox(height: 4),
         const Text(
           'Um assassino está à solta na mansão...',
           textAlign: TextAlign.center,
           style: TextStyle(color: Colors.white70),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 8),
+        TextButton.icon(
+          onPressed: () => _showRolesGuide(context),
+          icon: const Icon(Icons.menu_book_rounded, color: Colors.white),
+          label: const Text(
+            'Guia de papéis',
+            style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+          ),
+        ),
+        const SizedBox(height: 6),
         Expanded(
           child: Panel(
             padding: const EdgeInsets.all(12),
@@ -358,52 +394,61 @@ Widget _reveal(GameEngine e) {
   return Center(
     child: SingleChildScrollView(
       child: PopIn(
-        child: Panel(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              PlayerAvatar(name: r.nome, emoji: r.emoji, cor: r.cor, size: 110),
-              const SizedBox(height: 16),
-              Text(r.nome.toUpperCase(),
-                  style: titulo(28), textAlign: TextAlign.center),
-              const SizedBox(height: 6),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                decoration: BoxDecoration(
-                  color: r.cor,
-                  borderRadius: BorderRadius.circular(20),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 420),
+          child: Panel(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    PlayerAvatar(name: r.nome, emoji: r.emoji, cor: r.cor, size: 110),
+                    const SizedBox(height: 16),
+                    Text(r.nome.toUpperCase(),
+                        style: titulo(28), textAlign: TextAlign.center),
+                    const SizedBox(height: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: r.cor,
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Text(
+                        r.time,
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Text(r.descricao,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(fontSize: 16, height: 1.3)),
+                    if (aliados.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Text('Seus aliados: ${aliados.join(', ')}',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(fontWeight: FontWeight.bold)),
+                    ],
+                    if (parentes.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Text('Seus parentes: ${parentes.join(' e ')}',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(fontWeight: FontWeight.bold)),
+                    ],
+                    if (corno != null) ...[
+                      const SizedBox(height: 12),
+                      Text('🦌 Todos na mansão sabem: $corno é o corno!',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(fontWeight: FontWeight.bold)),
+                    ],
+                  ],
                 ),
-                child: Text(
-                  r.time,
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
-              ),
-              const SizedBox(height: 14),
-              Text(r.descricao,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 16, height: 1.3)),
-              if (aliados.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Text('Seus aliados: ${aliados.join(', ')}',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(fontWeight: FontWeight.bold)),
+                const SizedBox(height: 24),
+                ChunkyButton(label: 'Entendi', expand: true, onPressed: e.nextTurn),
               ],
-              if (parentes.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Text('Seus parentes: ${parentes.join(' e ')}',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(fontWeight: FontWeight.bold)),
-              ],
-              if (corno != null) ...[
-                const SizedBox(height: 12),
-                Text('🦌 Todos na mansão sabem: $corno é o corno!',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(fontWeight: FontWeight.bold)),
-              ],
-              const SizedBox(height: 24),
-              ChunkyButton(label: 'Entendi', expand: true, onPressed: e.nextTurn),
-            ],
+            ),
           ),
         ),
       ),
@@ -556,16 +601,16 @@ Widget _vote(GameEngine e) {
   );
 }
 
-Widget _report(GameEngine e) {
+Widget _report(BuildContext context, GameEngine e) {
   final dawn = e.phase == Phase.dawn;
   return Center(
     child: SingleChildScrollView(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          PopIn(child: Text(dawn ? '🌅' : '⚖️', style: const TextStyle(fontSize: 80))),
+          PopIn(child: Text(dawn ? '🌅' : '⚖️', style: const TextStyle(fontSize: 72))),
           Text(dawn ? 'AMANHECE...' : 'VEREDITO', style: titulo(30)),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
           Panel(
             child: Text(
               e.report,
@@ -573,50 +618,65 @@ Widget _report(GameEngine e) {
               style: const TextStyle(fontSize: 18, height: 1.3, fontWeight: FontWeight.w600),
             ),
           ),
-          const SizedBox(height: 16),
-          Wrap(
-            alignment: WrapAlignment.center,
-            spacing: 10,
-            runSpacing: 10,
-            children: [
-              for (final p in e.players)
-                SizedBox(
-                  width: 64,
-                  child: Column(
-                    children: [
-                      PlayerAvatar(name: p.name, size: 52, alive: p.alive),
-                      const SizedBox(height: 4),
-                      Text(
-                        p.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: p.alive ? Colors.white : Colors.white54,
+          const SizedBox(height: 12),
+          Panel(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+            child: Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 10,
+              runSpacing: 10,
+              children: [
+                for (final p in e.players)
+                  SizedBox(
+                    width: 64,
+                    child: Column(
+                      children: [
+                        PlayerAvatar(name: p.name, size: 52, alive: p.alive),
+                        const SizedBox(height: 4),
+                        Text(
+                          p.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: p.alive ? FontWeight.bold : FontWeight.normal,
+                            color: p.alive ? Colors.white : Colors.white60,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
-          const SizedBox(height: 24),
+          if (dawn) ...[
+            const SizedBox(height: 12),
+            const _DebateTimer(),
+          ],
+          const SizedBox(height: 14),
           ChunkyButton(
             label: dawn ? 'Debater e votar' : 'Próxima noite',
             color: dawn ? Cores.azul : Cores.roxo,
             expand: true,
             onPressed: e.continueFromReport,
           ),
+          if (e.history.isNotEmpty)
+            ChunkyButton(
+              label: '📜 Diário da mansão',
+              color: const Color(0xFF475569),
+              expand: true,
+              onPressed: () => _showHistory(context, e.history),
+            ),
         ],
       ),
     ),
   );
 }
 
-Widget _end(GameEngine e) {
+Widget _end(BuildContext context, GameEngine e) {
   return Column(
     children: [
-      PopIn(child: const Text('🏆', style: TextStyle(fontSize: 80))),
+      const PopIn(child: Text('🏆', style: TextStyle(fontSize: 80))),
       Text(e.winner!.toUpperCase(),
           textAlign: TextAlign.center, style: titulo(26)),
       const SizedBox(height: 16),
@@ -655,8 +715,265 @@ Widget _end(GameEngine e) {
           ),
         ),
       ),
-      const SizedBox(height: 14),
+      const SizedBox(height: 12),
+      if (e.history.isNotEmpty)
+        ChunkyButton(
+          label: '📜 Diário da mansão',
+          color: const Color(0xFF475569),
+          expand: true,
+          onPressed: () => _showHistory(context, e.history),
+        ),
       ChunkyButton(label: 'Nova partida', expand: true, onPressed: e.reset),
     ],
+  );
+}
+
+// ---------- Cronômetro de debate ----------
+
+class _DebateTimer extends StatefulWidget {
+  const _DebateTimer();
+
+  @override
+  State<_DebateTimer> createState() => _DebateTimerState();
+}
+
+class _DebateTimerState extends State<_DebateTimer> {
+  static const _defaultSeconds = 120;
+  int _remaining = _defaultSeconds;
+  Timer? _timer;
+
+  bool get _running => _timer != null;
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  void _toggle() {
+    if (_running) {
+      _timer?.cancel();
+      setState(() => _timer = null);
+      return;
+    }
+    if (_remaining == 0) _remaining = _defaultSeconds;
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (_remaining <= 1) {
+        _timer?.cancel();
+        setState(() {
+          _remaining = 0;
+          _timer = null;
+        });
+      } else {
+        setState(() => _remaining--);
+      }
+    });
+    setState(() {});
+  }
+
+  void _adjust(int delta) {
+    setState(() {
+      _remaining = (_remaining + delta).clamp(0, 600);
+    });
+  }
+
+  void _reset() {
+    _timer?.cancel();
+    setState(() {
+      _timer = null;
+      _remaining = _defaultSeconds;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final min = (_remaining ~/ 60).toString().padLeft(2, '0');
+    final sec = (_remaining % 60).toString().padLeft(2, '0');
+    final urgent = _remaining <= 15;
+
+    return Panel(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _remaining == 0 ? 'TEMPO ESGOTADO' : 'TIMER DE DEBATE',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 1,
+                    color: Colors.white70,
+                  ),
+                ),
+                Text(
+                  '$min:$sec',
+                  style: titulo(24, cor: urgent ? Cores.vermelho : Colors.white),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: '-30s',
+            onPressed: () => _adjust(-30),
+            icon: const Icon(Icons.remove_circle_outline, color: Colors.white),
+          ),
+          IconButton(
+            tooltip: _running ? 'Pausar' : 'Iniciar',
+            onPressed: _toggle,
+            icon: Icon(
+              _running ? Icons.pause_circle_filled : Icons.play_circle_fill,
+              color: urgent ? Cores.vermelho : Cores.verde,
+              size: 32,
+            ),
+          ),
+          IconButton(
+            tooltip: '+30s',
+            onPressed: () => _adjust(30),
+            icon: const Icon(Icons.add_circle_outline, color: Colors.white),
+          ),
+          IconButton(
+            tooltip: 'Reiniciar',
+            onPressed: _reset,
+            icon: const Icon(Icons.refresh, color: Colors.white70),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ---------- Guia de papéis e Diário ----------
+
+void _showRolesGuide(BuildContext context) {
+  final groups = [
+    ('Time dos Vilões', Cores.vermelho, Role.values.where((r) => r.vilao).toList()),
+    (
+      'Time dos Inocentes',
+      Cores.azul,
+      Role.values.where((r) => !r.vilao && r != Role.herdeiro).toList(),
+    ),
+    ('Neutro', Cores.dourado, [Role.herdeiro]),
+  ];
+
+  showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: const Color(0xFF1A1C3A),
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+    ),
+    builder: (ctx) => DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.78,
+      maxChildSize: 0.92,
+      minChildSize: 0.45,
+      builder: (_, scrollCtrl) => ListView(
+        controller: scrollCtrl,
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
+        children: [
+          Center(
+            child: Container(
+              width: 44,
+              height: 4,
+              decoration: BoxDecoration(
+                color: Colors.white30,
+                borderRadius: BorderRadius.circular(4),
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Text('GUIA DE PAPÉIS', style: titulo(24), textAlign: TextAlign.center),
+          const SizedBox(height: 4),
+          const Text(
+            '4–5 jog.: 1 vilão · 6–8: 2 · 9–12: 3 · 13–16: 4\n'
+            'Detetive, Médico e 1 Civil sempre entram. Herdeiro a partir de 7.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: Colors.white70, fontSize: 13),
+          ),
+          for (final (label, color, roles) in groups) ...[
+            const SizedBox(height: 18),
+            Text(label.toUpperCase(), style: titulo(16, cor: color)),
+            const SizedBox(height: 8),
+            for (final r in roles)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Panel(
+                  padding: const EdgeInsets.all(12),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      PlayerAvatar(name: r.nome, emoji: r.emoji, cor: r.cor, size: 42),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(r.nome,
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.bold, fontSize: 15)),
+                            const SizedBox(height: 2),
+                            Text(r.descricao,
+                                style: const TextStyle(
+                                    color: Colors.white70, fontSize: 13, height: 1.3)),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ],
+      ),
+    ),
+  );
+}
+
+void _showHistory(BuildContext context, List<String> history) {
+  showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: const Color(0xFF1A1C3A),
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+    ),
+    builder: (ctx) => DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.65,
+      maxChildSize: 0.9,
+      minChildSize: 0.4,
+      builder: (_, scrollCtrl) => ListView(
+        controller: scrollCtrl,
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
+        children: [
+          Center(
+            child: Container(
+              width: 44,
+              height: 4,
+              decoration: BoxDecoration(
+                color: Colors.white30,
+                borderRadius: BorderRadius.circular(4),
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Text('DIÁRIO DA MANSÃO', style: titulo(22), textAlign: TextAlign.center),
+          const SizedBox(height: 14),
+          for (final entry in history) ...[
+            Panel(
+              padding: const EdgeInsets.all(14),
+              child: Text(
+                entry,
+                style: const TextStyle(fontSize: 15, height: 1.35),
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
+        ],
+      ),
+    ),
   );
 }
