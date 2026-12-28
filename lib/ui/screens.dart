@@ -24,6 +24,7 @@ class GameRoot extends StatelessWidget {
           Phase.night => _night(e),
           Phase.vote => _vote(e),
           Phase.dawn || Phase.voteResult => _report(context, e),
+          Phase.revenge => _revenge(e),
           Phase.end => _end(context, e),
         };
 
@@ -67,24 +68,30 @@ class _Picker extends StatefulWidget {
   final String emoji, title, subtitle, confirmLabel;
   final Color color;
   final List<Player> options;
-  final void Function(Player) onPick;
+  final void Function(Player)? onPick;
+  final void Function(List<Player>)? onPickMany;
+  final int maxSelect;
   final VoidCallback? onSkip;
   final String skipLabel;
   final String? altLabel;
-  final void Function(Player)? onAlt;
+  final void Function(Player?)? onAlt;
+  final bool allowZeroForAlt;
 
   const _Picker({
     this.onSkip,
     this.skipLabel = 'Pular',
     this.altLabel,
     this.onAlt,
+    this.allowZeroForAlt = false,
+    this.onPick,
+    this.onPickMany,
+    this.maxSelect = 1,
     required this.emoji,
     required this.title,
     required this.subtitle,
     required this.confirmLabel,
     required this.color,
     required this.options,
-    required this.onPick,
   });
 
   @override
@@ -92,10 +99,28 @@ class _Picker extends StatefulWidget {
 }
 
 class _PickerState extends State<_Picker> {
-  Player? _sel;
+  final List<Player> _selected = [];
+
+  void _toggle(Player p) {
+    setState(() {
+      if (_selected.contains(p)) {
+        _selected.remove(p);
+      } else if (widget.maxSelect == 1) {
+        _selected
+          ..clear()
+          ..add(p);
+      } else {
+        if (_selected.length >= widget.maxSelect) _selected.removeAt(0);
+        _selected.add(p);
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
+    final ready = _selected.length == widget.maxSelect;
+    final altEnabled = widget.allowZeroForAlt || _selected.isNotEmpty;
+
     return Column(
       children: [
         Panel(
@@ -127,17 +152,17 @@ class _PickerState extends State<_Picker> {
             children: [
               for (final p in widget.options)
                 GestureDetector(
-                  onTap: () => setState(() => _sel = p),
+                  onTap: () => _toggle(p),
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 150),
                     padding: const EdgeInsets.all(8),
                     decoration: BoxDecoration(
-                      color: _sel == p
+                      color: _selected.contains(p)
                           ? const Color(0x55FFFFFF)
                           : const Color(0x33000000),
                       borderRadius: BorderRadius.circular(18),
                       border: Border.all(
-                        color: _sel == p ? widget.color : const Color(0x22FFFFFF),
+                        color: _selected.contains(p) ? widget.color : const Color(0x22FFFFFF),
                         width: 3,
                       ),
                     ),
@@ -145,7 +170,7 @@ class _PickerState extends State<_Picker> {
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         AnimatedScale(
-                          scale: _sel == p ? 1.15 : 1,
+                          scale: _selected.contains(p) ? 1.15 : 1,
                           duration: const Duration(milliseconds: 150),
                           child: PlayerAvatar(name: p.name, size: 60),
                         ),
@@ -168,14 +193,24 @@ class _PickerState extends State<_Picker> {
           label: widget.confirmLabel,
           color: widget.color,
           expand: true,
-          onPressed: _sel == null ? null : () => widget.onPick(_sel!),
+          onPressed: !ready
+              ? null
+              : () {
+                  if (widget.onPickMany != null) {
+                    widget.onPickMany!(List.unmodifiable(_selected));
+                  } else {
+                    widget.onPick?.call(_selected.first);
+                  }
+                },
         ),
         if (widget.altLabel != null && widget.onAlt != null)
           ChunkyButton(
             label: widget.altLabel!,
             color: Cores.azul,
             expand: true,
-            onPressed: _sel == null ? null : () => widget.onAlt!(_sel!),
+            onPressed: !altEnabled
+                ? null
+                : () => widget.onAlt!(_selected.isEmpty ? null : _selected.first),
           ),
         if (widget.onSkip != null)
           ChunkyButton(
@@ -389,6 +424,10 @@ Widget _reveal(GameEngine e) {
       ? e.players.where((p) => p.role.vilao && p != me).map((p) => p.name).toList()
       : <String>[];
   final parentes = me.role == Role.herdeiro ? e.familyNames : <String>[];
+  final confidentes =
+      me.role == Role.confidente ? e.confidenteNamesFor(me) : <String>[];
+  final alvo =
+      me.role == Role.cacadorCabecas ? e.headhunterTargetName : null;
   final corno = me.role == Role.corno ? null : e.cornoName;
 
   return Center(
@@ -434,6 +473,18 @@ Widget _reveal(GameEngine e) {
                     if (parentes.isNotEmpty) ...[
                       const SizedBox(height: 12),
                       Text('Seus parentes: ${parentes.join(' e ')}',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(fontWeight: FontWeight.bold)),
+                    ],
+                    if (confidentes.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Text('🤝 Seu confidente: ${confidentes.join(', ')} (inocente)',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(fontWeight: FontWeight.bold)),
+                    ],
+                    if (alvo != null) ...[
+                      const SizedBox(height: 12),
+                      Text('🏷️ Seu alvo na votação: $alvo',
                           textAlign: TextAlign.center,
                           style: const TextStyle(fontWeight: FontWeight.bold)),
                     ],
@@ -505,20 +556,109 @@ Widget _night(GameEngine e) {
       ),
     );
   }
-  if (!e.hasNightAction(me)) {
-    return _simplePanel('😴', 'VOCÊ DORME', 'Nada a fazer esta noite.', e.nextTurn);
+  if (me.role == Role.sabotador && !me.usedAbility) {
+    return Center(
+      child: PopIn(
+        child: Panel(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('💡', style: TextStyle(fontSize: 64)),
+              const SizedBox(height: 8),
+              Text('SABOTADOR', style: titulo(20), textAlign: TextAlign.center),
+              const SizedBox(height: 8),
+              const Text(
+                'Você pode causar um apagão nesta noite: Detetive, Vigia, Perito, '
+                'Fofoqueira e Médium ficarão sem pistas.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 16, height: 1.3),
+              ),
+              const SizedBox(height: 24),
+              ChunkyButton(
+                label: 'Causar apagão',
+                color: me.role.cor,
+                expand: true,
+                onPressed: e.sabotageAct,
+              ),
+              ChunkyButton(
+                label: 'Guardar sabotagem',
+                color: const Color(0xFF64748B),
+                expand: true,
+                onPressed: e.skipNight,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
-  final canSkip = me.role == Role.jornalista || me.role == Role.esposa;
+  if (!e.hasNightAction(me)) {
+    final msg = me.role == Role.medium
+        ? 'Ninguém morreu ainda para consultar.'
+        : 'Nada a fazer esta noite.';
+    return _simplePanel('😴', 'VOCÊ DORME', msg, e.nextTurn);
+  }
+  final options = e.nightOptions(me);
+  if (options.isEmpty) {
+    return _simplePanel('😴', 'VOCÊ DORME', 'Nenhum alvo disponível esta noite.', e.nextTurn);
+  }
+  if (me.role == Role.perito) {
+    return _Picker(
+      emoji: me.role.emoji,
+      title: me.role.nome,
+      subtitle: 'Noite ${e.day} · ${me.role.dica}',
+      confirmLabel: 'Comparar times',
+      color: me.role.cor,
+      maxSelect: 2,
+      options: options,
+      onPickMany: (list) =>
+          e.pickNightPair(e.players.indexOf(list[0]), e.players.indexOf(list[1])),
+    );
+  }
+  final canSkip = me.role == Role.jornalista ||
+      me.role == Role.esposa ||
+      me.role == Role.limpador ||
+      me.role == Role.camaleao ||
+      me.role == Role.medium;
+  final dousedCount = me.role == Role.incendiario ? e.aliveDousedCount : 0;
   return _Picker(
     emoji: me.role.emoji,
     title: me.role.nome,
     subtitle: 'Noite ${e.day} · ${me.role.dica}',
-    confirmLabel: 'Confirmar',
+    confirmLabel: me.role == Role.incendiario ? 'Encharcar' : 'Confirmar',
     color: me.role.cor,
-    options: e.nightOptions(me),
+    options: options,
     onPick: (p) => e.pickNight(e.players.indexOf(p)),
+    altLabel: dousedCount > 0 ? '🔥 Acender o fósforo ($dousedCount)' : null,
+    onAlt: dousedCount > 0 ? (_) => e.igniteAct() : null,
+    allowZeroForAlt: dousedCount > 0,
     onSkip: canSkip ? e.skipNight : null,
-    skipLabel: me.role == Role.esposa ? 'Ficar em casa' : 'Guardar o furo',
+    skipLabel: switch (me.role) {
+      Role.esposa => 'Ficar em casa',
+      Role.jornalista => 'Guardar o furo',
+      Role.limpador => 'Guardar limpeza',
+      Role.camaleao => 'Escolher depois',
+      _ => 'Pular',
+    },
+  );
+}
+
+Widget _revenge(GameEngine e) {
+  final me = e.current;
+  if (e.covered) {
+    return _handoff(me, 'Sou ${me.name}, último ato', e.uncover);
+  }
+  return _Picker(
+    emoji: '🎯',
+    title: 'Vingador',
+    subtitle: '${me.name}, você caiu! Escolha alguém para levar junto.',
+    confirmLabel: 'Disparar 🎯',
+    color: Cores.vermelho,
+    options: e.alive,
+    onPick: (p) => e.revengePick(e.players.indexOf(p)),
+    onSkip: () => e.revengePick(null),
+    skipLabel: 'Poupar todos',
   );
 }
 
@@ -594,9 +734,9 @@ Widget _vote(GameEngine e) {
             ? 'Prender 🚔 (1x, sem voto)'
             : null,
     onAlt: juiz
-        ? (p) => e.castVote(e.players.indexOf(p), weight: 2)
+        ? (p) => e.castVote(e.players.indexOf(p!), weight: 2)
         : policial
-            ? (p) => e.arrest(e.players.indexOf(p))
+            ? (p) => e.arrest(e.players.indexOf(p!))
             : null,
   );
 }
@@ -655,8 +795,16 @@ Widget _report(BuildContext context, GameEngine e) {
           ],
           const SizedBox(height: 14),
           ChunkyButton(
-            label: dawn ? 'Debater e votar' : 'Próxima noite',
-            color: dawn ? Cores.azul : Cores.roxo,
+            label: e.pendingRevenge != null
+                ? '🎯 Último ato do Vingador'
+                : dawn
+                    ? 'Debater e votar'
+                    : 'Próxima noite',
+            color: e.pendingRevenge != null
+                ? Cores.vermelho
+                : dawn
+                    ? Cores.azul
+                    : Cores.roxo,
             expand: true,
             onPressed: e.continueFromReport,
           ),
@@ -702,7 +850,10 @@ Widget _end(BuildContext context, GameEngine e) {
                           Text(p.name,
                               style: const TextStyle(
                                   fontWeight: FontWeight.bold, fontSize: 16)),
-                          Text(p.role.nome,
+                          Text(
+                              p.role == p.originalRole
+                                  ? p.role.nome
+                                  : '${p.originalRole.nome} → ${p.role.nome}',
                               style: const TextStyle(color: Colors.white70)),
                         ],
                       ),
@@ -853,9 +1004,9 @@ void _showRolesGuide(BuildContext context) {
     (
       'Time dos Inocentes',
       Cores.azul,
-      Role.values.where((r) => !r.vilao && r != Role.herdeiro).toList(),
+      Role.values.where((r) => r.inocente).toList(),
     ),
-    ('Neutro', Cores.dourado, [Role.herdeiro]),
+    ('Neutros', Cores.dourado, Role.values.where((r) => r.neutro).toList()),
   ];
 
   showModalBottomSheet<void>(
@@ -885,11 +1036,12 @@ void _showRolesGuide(BuildContext context) {
             ),
           ),
           const SizedBox(height: 14),
-          Text('GUIA DE PAPÉIS', style: titulo(24), textAlign: TextAlign.center),
+          Text('GUIA DE PAPÉIS (${Role.values.length})',
+              style: titulo(22), textAlign: TextAlign.center),
           const SizedBox(height: 4),
           const Text(
             '4–5 jog.: 1 vilão · 6–8: 2 · 9–12: 3 · 13–16: 4\n'
-            'Detetive, Médico e 1 Civil sempre entram. Herdeiro a partir de 7.',
+            'Detetive, Médico e 1 Civil sempre entram. Neutros a partir de 5+.',
             textAlign: TextAlign.center,
             style: TextStyle(color: Colors.white70, fontSize: 13),
           ),

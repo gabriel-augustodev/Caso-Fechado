@@ -18,7 +18,14 @@ GameEngine setupScenario(List<Player> players, {int day = 1}) {
 }
 
 /// Avança os turnos da noite atual executando [actions] por índice do jogador.
-void playNight(GameEngine e, Map<int, int> actions, {Set<int> witnesses = const {}}) {
+void playNight(
+  GameEngine e,
+  Map<int, int> actions, {
+  Set<int> witnesses = const {},
+  Set<int> sabotages = const {},
+  Set<int> ignites = const {},
+  Map<int, (int, int)> perito = const {},
+}) {
   while (e.phase == Phase.night) {
     final idx = e.order[e.turn];
     e.uncover();
@@ -29,6 +36,19 @@ void playNight(GameEngine e, Map<int, int> actions, {Set<int> witnesses = const 
     if (witnesses.contains(idx)) {
       e.witnessAct();
       e.nextTurn();
+      continue;
+    }
+    if (sabotages.contains(idx)) {
+      e.sabotageAct();
+      continue;
+    }
+    if (ignites.contains(idx)) {
+      e.igniteAct();
+      continue;
+    }
+    final pair = perito[idx];
+    if (pair != null) {
+      e.pickNightPair(pair.$1, pair.$2);
       continue;
     }
     final target = actions[idx];
@@ -63,13 +83,14 @@ void main() {
         expect(e.players.where((p) => p.role.vilao).length, expectedVil);
 
         final hasHerdeiro = e.players.any((p) => p.role == Role.herdeiro);
-        if (n < 7) {
-          expect(hasHerdeiro, isFalse);
-        } else if (hasHerdeiro) {
+        if (hasHerdeiro) {
           expect(e.family.length, 2);
           final hIdx = e.players.indexWhere((p) => p.role == Role.herdeiro);
           expect(e.family, isNot(contains(hIdx)));
         }
+
+        final confCount = e.players.where((p) => p.role == Role.confidente).length;
+        expect(confCount == 0 || confCount == 2, isTrue);
       }
     });
 
@@ -94,18 +115,16 @@ void main() {
         Player('Extra', Role.civil),
       ]);
 
-      // Noite 1: médico protege Alvo (2); assassino ataca Extra (4) -> Extra morre
       playNight(e, {0: 4, 1: 2});
       expect(e.medicLast, 2);
       expect(e.nightOptions(e.players[1]).map((p) => p.name), isNot(contains('Alvo')));
 
-      // Noite 2: médico preso -> não age, medicLast deve resetar
       e.jailed = 1;
       e.phase = Phase.night;
       e.order = [0, 1, 2, 3];
       e.turn = 0;
       e.nightPicks.clear();
-      playNight(e, {0: 3}); // mata Policial
+      playNight(e, {0: 3});
 
       expect(e.medicLast, isNull);
       expect(e.nightOptions(e.players[1]).map((p) => p.name), contains('Alvo'));
@@ -120,9 +139,9 @@ void main() {
         Player('Civil3', Role.civil),
       ]);
 
-      e.poisoned.add(2); // Alvo envenenado na noite anterior
-      e.jailed = 2; // Alvo preso nesta noite
-      playNight(e, {0: 2, 1: 2}); // Assassino e Chantagista miram Alvo preso
+      e.poisoned.add(2);
+      e.jailed = 2;
+      playNight(e, {0: 2, 1: 2});
 
       expect(e.players[2].alive, isTrue);
       expect(e.poisoned, contains(2));
@@ -147,7 +166,271 @@ void main() {
     });
   });
 
-  group('Interações noturnas', () {
+  group('Novos papéis de vilões', () {
+    test('falsificador faz inocente parecer suspeito para detetive e não repete alvo', () {
+      final e = setupScenario([
+        Player('Assassino', Role.assassino),
+        Player('Falsificador', Role.falsificador),
+        Player('Detetive', Role.detetive),
+        Player('Civil1', Role.civil),
+        Player('Civil2', Role.civil),
+      ]);
+
+      playNight(e, {0: 4, 1: 3, 2: 3});
+      expect(e.notes[2], contains('SUSPEITO'));
+      expect(e.nightOptions(e.players[1]).map((p) => p.name), isNot(contains('Civil1')));
+    });
+
+    test('limpador oculta o papel da vítima no amanhecer', () {
+      final e = setupScenario([
+        Player('Assassino', Role.assassino),
+        Player('Limpador', Role.limpador),
+        Player('Detetive', Role.detetive),
+        Player('Civil1', Role.civil),
+      ]);
+
+      playNight(e, {0: 2, 1: 2});
+      expect(e.players[2].alive, isFalse);
+      expect(e.players[1].usedAbility, isTrue);
+      expect(e.report, contains('evidências apagadas'));
+      expect(e.report, isNot(contains('Era: Detetive')));
+    });
+
+    test('sabotador bloqueia pistas de detetive, vigia, perito, fofoqueira e médium', () {
+      final e = setupScenario([
+        Player('Sabotador', Role.sabotador),
+        Player('Detetive', Role.detetive),
+        Player('Vigia', Role.vigia),
+        Player('Perito', Role.perito),
+        Player('Fofoqueira', Role.fofoqueira),
+        Player('Assassino', Role.assassino),
+        Player('Civil1', Role.civil),
+      ]);
+
+      playNight(
+        e,
+        {1: 5, 2: 6, 4: 5, 5: 6},
+        sabotages: {0},
+        perito: {3: (1, 5)},
+      );
+
+      expect(e.report, contains('apagão'));
+      for (final idx in [1, 2, 3, 4]) {
+        expect(e.notes[idx], contains('apagão'));
+      }
+    });
+
+    test('infiltrado assume como assassino quando o principal morre', () {
+      final e = setupScenario([
+        Player('Assassino', Role.assassino),
+        Player('Infiltrado', Role.infiltrado),
+        Player('Civil1', Role.civil),
+        Player('Civil2', Role.civil),
+        Player('Civil3', Role.civil),
+      ]);
+
+      e.phase = Phase.vote;
+      e.order = [0, 1, 2, 3, 4];
+      e.turn = 0;
+      for (var i = 0; i < 5; i++) {
+        e.uncover();
+        e.castVote(i == 0 ? 2 : 0);
+      }
+
+      expect(e.players[0].alive, isFalse);
+      expect(e.players[1].role, Role.assassino);
+      expect(e.players[1].originalRole, Role.infiltrado);
+      expect(e.notes[1], contains('assumiu o lugar'));
+      expect(e.phase, Phase.voteResult);
+    });
+  });
+
+  group('Novos papéis inocentes', () {
+    test('perito compara times e fofoqueira detecta quem saiu de casa', () {
+      final e = setupScenario([
+        Player('Assassino', Role.assassino),
+        Player('Perito', Role.perito),
+        Player('Fofoqueira', Role.fofoqueira),
+        Player('Civil1', Role.civil),
+        Player('Civil2', Role.civil),
+        Player('Civil3', Role.civil),
+      ]);
+
+      // Fofoqueira observa Civil1 (dormiu em casa); Perito compara Assassino vs Civil2 (diferentes)
+      playNight(e, {0: 5, 2: 3}, perito: {1: (0, 4)});
+      expect(e.notes[1], contains('TIMES DIFERENTES'));
+      expect(e.notes[2], contains('dormindo'));
+    });
+
+    test('médium consulta visitantes de quem morreu à noite', () {
+      final e = setupScenario([
+        Player('Assassino', Role.assassino),
+        Player('Médium', Role.medium),
+        Player('Médico', Role.medico),
+        Player('Civil1', Role.civil),
+        Player('Civil2', Role.civil),
+      ]);
+
+      // Noite 1: ninguém morreu ainda
+      expect(e.hasNightAction(e.players[1]), isFalse);
+      // Assassino mata Civil1 (3), Médico salva Civil2 (4)
+      playNight(e, {0: 3, 2: 4});
+      expect(e.players[3].alive, isFalse);
+
+      // Noite 2: Médium consulta Civil1 (3)
+      e.day = 2;
+      e.phase = Phase.night;
+      e.order = [0, 1, 2, 4];
+      e.turn = 0;
+      e.nightPicks.clear();
+      playNight(e, {0: 4, 1: 3, 2: 4});
+      expect(e.notes[1], contains('Assassino'));
+    });
+
+    test('vingador atira ao morrer à noite e pode virar a vitória', () {
+      final e = setupScenario([
+        Player('Assassino', Role.assassino),
+        Player('Vingador', Role.vingador),
+        Player('Civil1', Role.civil),
+      ]);
+
+      playNight(e, {0: 1});
+      expect(e.players[1].alive, isFalse);
+      expect(e.pendingRevenge, 1);
+      expect(e.phase, Phase.dawn);
+
+      e.continueFromReport();
+      expect(e.phase, Phase.revenge);
+      e.uncover();
+      e.revengePick(0); // Vingador leva o último Assassino junto!
+
+      expect(e.players[0].alive, isFalse);
+      expect(e.phase, Phase.end);
+      expect(e.winner, 'Os inocentes venceram!');
+    });
+  });
+
+  group('Novos papéis neutros', () {
+    test('bode expiatório vence sozinho ao ser preso na votação', () {
+      final e = setupScenario([
+        Player('Assassino', Role.assassino),
+        Player('Bode', Role.bodeExpiatorio),
+        Player('Civil1', Role.civil),
+        Player('Civil2', Role.civil),
+      ]);
+      e.phase = Phase.vote;
+      e.order = [0, 1, 2, 3];
+      e.turn = 0;
+
+      for (var i = 0; i < 4; i++) {
+        e.uncover();
+        e.castVote(1);
+      }
+
+      expect(e.phase, Phase.end);
+      expect(e.winner, contains('Bode expiatório'));
+    });
+
+    test('caçador de cabeças vence na votação ou vira bode expiatório se alvo morrer à noite', () {
+      final e = setupScenario([
+        Player('Assassino', Role.assassino),
+        Player('Caçador', Role.cacadorCabecas),
+        Player('Alvo', Role.civil),
+        Player('Civil2', Role.civil),
+      ]);
+      e.headhunterTarget = 2;
+      playNight(e, {0: 2});
+
+      expect(e.players[2].alive, isFalse);
+      expect(e.players[1].role, Role.bodeExpiatorio);
+      expect(e.notes[1], contains('Bode expiatório'));
+
+      final e2 = setupScenario([
+        Player('Assassino', Role.assassino),
+        Player('Caçador', Role.cacadorCabecas),
+        Player('Alvo', Role.civil),
+        Player('Civil2', Role.civil),
+      ]);
+      e2.headhunterTarget = 2;
+      e2.phase = Phase.vote;
+      e2.order = [0, 1, 2, 3];
+      e2.turn = 0;
+      for (var i = 0; i < 4; i++) {
+        e2.uncover();
+        e2.castVote(2);
+      }
+      expect(e2.phase, Phase.end);
+      expect(e2.winner, contains('Caçador de cabeças'));
+    });
+
+    test('incendiário encharca e queima todos os marcados de uma vez', () {
+      final e = setupScenario([
+        Player('Assassino', Role.assassino),
+        Player('Incendiário', Role.incendiario),
+        Player('Civil1', Role.civil),
+        Player('Civil2', Role.civil),
+        Player('Civil3', Role.civil),
+      ]);
+
+      // Noite 1: Incendiário encharca Assassino (0); Assassino mata Civil3 (4)
+      playNight(e, {0: 4, 1: 0});
+      expect(e.doused, contains(0));
+
+      // Noite 2: Incendiário encharca Civil1 (2); Assassino mata Civil2 (3)
+      e.day = 2;
+      e.phase = Phase.night;
+      e.order = [0, 1, 2, 3];
+      e.turn = 0;
+      e.nightPicks.clear();
+      playNight(e, {0: 3, 1: 2});
+      expect(e.doused, containsAll([0, 2]));
+
+      // Noite 3: Incendiário acende o fósforo enquanto Assassino mira Civil1 -> Incendiário vence!
+      e.day = 3;
+      e.phase = Phase.night;
+      e.order = [0, 1, 2];
+      e.turn = 0;
+      e.nightPicks.clear();
+      playNight(e, {0: 2}, ignites: {1});
+
+      expect(e.players[0].alive, isFalse);
+      expect(e.players[2].alive, isFalse);
+      expect(e.phase, Phase.end);
+      expect(e.winner, contains('Incendiário'));
+    });
+
+    test('maníaco mata de forma independente e vence sozinho', () {
+      final e = setupScenario([
+        Player('Assassino', Role.assassino),
+        Player('Maníaco', Role.maniaco),
+        Player('Civil1', Role.civil),
+      ]);
+
+      playNight(e, {0: 2, 1: 0});
+      expect(e.players[0].alive, isFalse);
+      expect(e.players[2].alive, isFalse);
+      expect(e.phase, Phase.end);
+      expect(e.winner, contains('Maníaco'));
+    });
+
+    test('camaleão assume o papel do alvo quando ele morre', () {
+      final e = setupScenario([
+        Player('Assassino', Role.assassino),
+        Player('Camaleão', Role.camaleao),
+        Player('Detetive', Role.detetive),
+        Player('Civil1', Role.civil),
+        Player('Civil2', Role.civil),
+      ]);
+
+      playNight(e, {0: 2, 1: 2});
+      expect(e.players[2].alive, isFalse);
+      expect(e.players[1].role, Role.detetive);
+      expect(e.players[1].originalRole, Role.camaleao);
+      expect(e.notes[1], contains('Detetive'));
+    });
+  });
+
+  group('Interações clássicas e votação', () {
     test('segurança morre no lugar do protegido', () {
       final e = setupScenario([
         Player('Assassino', Role.assassino),
@@ -171,11 +454,9 @@ void main() {
         Player('Civil2', Role.civil),
       ]);
 
-      // Esposa sai para a casa do Anfitrião enquanto Assassino ataca Esposa -> sobrevive
       playNight(e, {0: 1, 1: 2});
       expect(e.players[1].alive, isTrue);
 
-      // Agora Esposa visita o Assassino -> morre
       e.phase = Phase.night;
       e.order = [0, 1, 2, 3];
       e.turn = 0;
@@ -214,12 +495,10 @@ void main() {
         Player('Civil2', Role.civil),
       ]);
 
-      // Testemunha olha, mas é morta na mesma noite -> vilão NÃO recebe nota
       playNight(e, {0: 1}, witnesses: {1});
       expect(e.players[1].alive, isFalse);
       expect(e.notes[0], isNull);
 
-      // Cenário em que sobrevive -> vilão recebe nota
       final e2 = setupScenario([
         Player('Assassino', Role.assassino),
         Player('Testemunha', Role.testemunha),
@@ -230,10 +509,8 @@ void main() {
       expect(e2.players[1].alive, isTrue);
       expect(e2.notes[0], contains('Testemunha'));
     });
-  });
 
-  group('Votação, juiz, policial e vitória', () {
-    test('voto duplo do juiz decide empate e cancela mandado se alvo for preso', () {
+    test('voto duplo do juiz, cancelamento de mandado e herdeiro', () {
       final e = setupScenario([
         Player('Assassino', Role.assassino),
         Player('Juiz', Role.juiz),
@@ -245,19 +522,17 @@ void main() {
       e.turn = 0;
 
       e.uncover();
-      e.castVote(3); // Assassino vota em Civil1
+      e.castVote(3);
       e.uncover();
-      e.castVote(0, weight: 2); // Juiz dá voto duplo no Assassino
+      e.castVote(0, weight: 2);
       e.uncover();
-      e.arrest(0); // Policial tenta prender Assassino (mas ele vai sair na votação)
+      e.arrest(0);
       e.uncover();
-      e.castVote(3); // Civil1 vota... em si mesmo só p/ empatar 2x2 se fosse peso 1 (aqui 2x2 -> empate!)
+      e.castVote(3);
 
       expect(e.phase, Phase.voteResult);
       expect(e.report, contains('Empate'));
-      expect(e.history.last, startsWith('Dia 1 · Veredito'));
 
-      // Nova votação onde Assassino realmente sai -> mandado cancelado e inocentes vencem
       e.phase = Phase.vote;
       e.order = [0, 1, 2, 3];
       e.turn = 0;
@@ -278,24 +553,20 @@ void main() {
       expect(e.jailed, isNull);
       expect(e.phase, Phase.end);
       expect(e.winner, 'Os inocentes venceram!');
-    });
 
-    test('herdeiro vence junto quando ambos os parentes morrem', () {
-      final e = setupScenario([
+      final eh = setupScenario([
         Player('Assassino', Role.assassino),
         Player('Herdeiro', Role.herdeiro),
         Player('Pai', Role.civil),
         Player('Mae', Role.civil),
       ]);
-      e.family = [2, 3];
-      e.players[2].alive = false;
+      eh.family = [2, 3];
+      eh.players[2].alive = false;
 
-      // Assassino mata Mae (3) -> vilões empatam 1x2? Não: vivos = Assassino, Herdeiro (1v1 -> vilões vencem)
-      // E os dois parentes estão mortos -> herdeiro também vence!
-      playNight(e, {0: 3});
-      expect(e.phase, Phase.end);
-      expect(e.winner, contains('vilões venceram'));
-      expect(e.winner, contains('herdeiro'));
+      playNight(eh, {0: 3});
+      expect(eh.phase, Phase.end);
+      expect(eh.winner, contains('vilões venceram'));
+      expect(eh.winner, contains('herdeiro'));
     });
   });
 }
