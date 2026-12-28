@@ -125,6 +125,25 @@ void main() {
       e.toggleSound();
       expect(e.sound.muted, isTrue);
     });
+
+    test('modo manual de funções exatas monta exatamente os papéis escolhidos', () {
+      final e = GameEngine();
+      e.setRandomRolesMode(false);
+      e.exactRoleCounts
+        ..clear()
+        ..addAll({
+          Role.assassino: 1,
+          Role.detetive: 1,
+          Role.bodeExpiatorio: 1,
+          Role.civil: 2,
+        });
+      expect(e.exactTotalCount, 5);
+      e.start(['A', 'B', 'C', 'D', 'E']);
+      expect(e.players.where((p) => p.role == Role.assassino).length, 1);
+      expect(e.players.where((p) => p.role == Role.detetive).length, 1);
+      expect(e.players.where((p) => p.role == Role.bodeExpiatorio).length, 1);
+      expect(e.players.where((p) => p.role == Role.civil).length, 2);
+    });
   });
 
   group('Médico e cadeia', () {

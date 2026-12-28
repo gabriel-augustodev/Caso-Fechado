@@ -1,6 +1,7 @@
 import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'models.dart';
+import 'player_library.dart';
 import 'sound.dart';
 
 enum Phase { setup, reveal, night, dawn, vote, voteResult, revenge, end }
@@ -9,9 +10,19 @@ enum Phase { setup, reveal, night, dawn, vote, voteResult, revenge, end }
 class GameEngine extends ChangeNotifier {
   final _rng = Random();
   final SoundService sound = SoundService();
+  final PlayerLibrary library = PlayerLibrary();
 
-  /// Papéis habilitados para sorteio (baralho personalizado).
+  /// Papéis habilitados para sorteio (modo aleatório) e contagens exatas (modo manual).
   Set<Role> enabledRoles = Role.values.toSet();
+  bool randomRolesMode = true;
+  final Map<Role, int> exactRoleCounts = {
+    Role.assassino: 1,
+    Role.detetive: 1,
+    Role.medico: 1,
+    Role.civil: 2,
+  };
+
+  int get exactTotalCount => exactRoleCounts.values.fold(0, (a, b) => a + b);
 
   List<Player> players = [];
   Phase phase = Phase.setup;
@@ -151,6 +162,20 @@ class GameEngine extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setRandomRolesMode(bool random) {
+    randomRolesMode = random;
+    notifyListeners();
+  }
+
+  void setExactRoleCount(Role role, int count) {
+    if (count <= 0) {
+      exactRoleCounts.remove(role);
+    } else {
+      exactRoleCounts[role] = count;
+    }
+    notifyListeners();
+  }
+
   void setRoleEnabled(Role role, bool enabled) {
     if (role == Role.assassino || role == Role.civil) return;
     if (enabled) {
@@ -166,8 +191,23 @@ class GameEngine extends ChangeNotifier {
     notifyListeners();
   }
 
-  void start(List<String> names, {List<PlayerProfile>? profiles}) {
-    final n = names.length;
+  List<Role> _buildRoles(int n) {
+    if (!randomRolesMode) {
+      final manual = <Role>[];
+      exactRoleCounts.forEach((role, count) {
+        for (var i = 0; i < count; i++) {
+          manual.add(role);
+        }
+      });
+      if (!manual.contains(Role.assassino)) manual.add(Role.assassino);
+      while (manual.length < n) {
+        manual.add(Role.civil);
+      }
+      if (manual.length > n) manual.removeRange(n, manual.length);
+      manual.shuffle(_rng);
+      return manual;
+    }
+
     final nVil = n <= 5
         ? 1
         : n <= 8
@@ -223,6 +263,12 @@ class GameEngine extends ChangeNotifier {
       roles.add(Role.civil);
     }
     roles.shuffle(_rng);
+    return roles;
+  }
+
+  void start(List<String> names, {List<PlayerProfile>? profiles}) {
+    final n = names.length;
+    final roles = _buildRoles(n);
 
     players = [
       for (var i = 0; i < n; i++)

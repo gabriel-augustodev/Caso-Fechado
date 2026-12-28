@@ -123,6 +123,18 @@ class GameBackground extends StatelessWidget {
           duration: dur,
           child: const CustomPaint(painter: _StarsPainter()),
         ),
+        AnimatedOpacity(
+          opacity: night ? 1 : 0,
+          duration: dur,
+          child: const Align(
+            alignment: Alignment.bottomCenter,
+            child: SizedBox(
+              height: 110,
+              width: double.infinity,
+              child: CustomPaint(painter: _HillsPainter()),
+            ),
+          ),
+        ),
         Positioned(
           top: 40,
           right: 24,
@@ -156,6 +168,34 @@ class _StarsPainter extends CustomPainter {
         paint,
       );
     }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class _HillsPainter extends CustomPainter {
+  const _HillsPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final back = Path()
+      ..moveTo(0, size.height * 0.55)
+      ..quadraticBezierTo(size.width * 0.25, size.height * 0.1, size.width * 0.55, size.height * 0.45)
+      ..quadraticBezierTo(size.width * 0.82, size.height * 0.72, size.width, size.height * 0.2)
+      ..lineTo(size.width, size.height)
+      ..lineTo(0, size.height)
+      ..close();
+    canvas.drawPath(back, Paint()..color = const Color(0x3316302B));
+
+    final front = Path()
+      ..moveTo(0, size.height * 0.72)
+      ..quadraticBezierTo(size.width * 0.35, size.height * 0.42, size.width * 0.7, size.height * 0.75)
+      ..quadraticBezierTo(size.width * 0.88, size.height * 0.88, size.width, size.height * 0.62)
+      ..lineTo(size.width, size.height)
+      ..lineTo(0, size.height)
+      ..close();
+    canvas.drawPath(front, Paint()..color = const Color(0x55122B24));
   }
 
   @override

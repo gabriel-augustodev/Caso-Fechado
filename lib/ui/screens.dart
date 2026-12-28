@@ -309,6 +309,8 @@ Widget _simplePanel(String emoji, String title, String text, VoidCallback onCont
 
 // ---------- Telas ----------
 
+enum _SetupStep { home, players, roles, library }
+
 class _Setup extends StatefulWidget {
   final GameEngine engine;
   const _Setup({required this.engine});
@@ -318,185 +320,639 @@ class _Setup extends StatefulWidget {
 }
 
 class _SetupState extends State<_Setup> {
-  late final List<TextEditingController> _controllers;
+  _SetupStep _step = _SetupStep.home;
   late final List<PlayerProfile> _profiles;
 
   @override
   void initState() {
     super.initState();
+    widget.engine.library.load().then((_) {
+      if (mounted) setState(() {});
+    });
     final savedProfiles = widget.engine.lastProfiles;
-    if (savedProfiles.isNotEmpty) {
-      _profiles = [for (final p in savedProfiles) p.copy()];
-      _controllers = [for (final p in _profiles) TextEditingController(text: p.name)];
-    } else {
-      _profiles = List.generate(5, (i) => PlayerProfile('Jogador ${i + 1}'));
-      _controllers = [for (final p in _profiles) TextEditingController(text: p.name)];
-    }
+    _profiles = savedProfiles.isNotEmpty
+        ? [for (final p in savedProfiles) p.copy()]
+        : List.generate(5, (i) => PlayerProfile('Jogador ${i + 1}'));
   }
 
-  @override
-  void dispose() {
-    for (final c in _controllers) {
-      c.dispose();
-    }
-    super.dispose();
-  }
-
-  void _start() {
-    final activeProfiles = <PlayerProfile>[];
-    for (var i = 0; i < _controllers.length; i++) {
-      final name = _controllers[i].text.trim();
-      if (name.isEmpty) continue;
-      _profiles[i].name = name;
-      activeProfiles.add(_profiles[i].copy());
-    }
-    if (activeProfiles.length < 4) {
+  void _goToRoles() {
+    if (_profiles.length < 4) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('São necessários pelo menos 4 jogadores.')),
       );
       return;
     }
     final seen = <String>{};
-    final hasDuplicate = activeProfiles.any((p) => !seen.add(p.name.toLowerCase()));
-    if (hasDuplicate) {
+    for (final p in _profiles) {
+      final n = p.name.trim();
+      if (n.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Todos os jogadores precisam de um nome.')),
+        );
+        return;
+      }
+      if (!seen.add(n.toLowerCase())) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Existem nomes duplicados. Use nomes diferentes.'),
+          ),
+        );
+        return;
+      }
+    }
+    setState(() => _step = _SetupStep.roles);
+  }
+
+  void _startGame() {
+    final e = widget.engine;
+    if (!e.randomRolesMode && e.exactTotalCount != _profiles.length) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Existem nomes duplicados. Use nomes diferentes para cada jogador.'),
+        SnackBar(
+          content: Text(
+            'Selecione exatamente ${_profiles.length} funções '
+            '(atual: ${e.exactTotalCount}).',
+          ),
         ),
       );
       return;
     }
-    widget.engine.start(
-      [for (final p in activeProfiles) p.name],
-      profiles: activeProfiles,
-    );
+    final active = [
+      for (final p in _profiles)
+        PlayerProfile(
+          p.name.trim(),
+          emoji: p.emoji,
+          colorValue: p.colorValue,
+          photoPath: p.photoPath,
+        ),
+    ];
+    e.start([for (final p in active) p.name], profiles: active);
   }
 
   @override
   Widget build(BuildContext context) {
+    return switch (_step) {
+      _SetupStep.home => _buildHome(),
+      _SetupStep.players => _buildPlayers(),
+      _SetupStep.roles => _buildRoles(),
+      _SetupStep.library => _buildLibrary(),
+    };
+  }
+
+  Widget _buildHome() {
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        const Spacer(),
+        const PopIn(child: Text('🔍', style: TextStyle(fontSize: 72))),
+        const SizedBox(height: 8),
+        Text('CASO FECHADO', style: titulo(34), textAlign: TextAlign.center),
+        const SizedBox(height: 6),
+        const Text(
+          'Um assassino está à solta na mansão...',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: Colors.white70, fontSize: 15),
+        ),
+        const SizedBox(height: 36),
+        ChunkyButton(
+          label: '👑  NOVO JOGO',
+          color: const Color(0xFFE91E63),
+          expand: true,
+          onPressed: () => setState(() => _step = _SetupStep.players),
+        ),
+        const SizedBox(height: 6),
+        ChunkyButton(
+          label: '👥  BIBLIOTECA DE JOGADORES',
+          color: Cores.azul,
+          expand: true,
+          onPressed: () => setState(() => _step = _SetupStep.library),
+        ),
+        const SizedBox(height: 12),
+        TextButton.icon(
+          onPressed: () => _showRolesGuide(context),
+          icon: const Icon(Icons.menu_book_rounded, color: Colors.white70),
+          label: Text(
+            'Guia de papéis (${Role.values.length})',
+            style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.bold),
+          ),
+        ),
+        const Spacer(),
+        const Text(
+          'Modo local · Passe o celular entre os turnos',
+          style: TextStyle(color: Colors.white60, fontSize: 13),
+        ),
+        const SizedBox(height: 12),
+      ],
+    );
+  }
+
+  Widget _buildPlayers() {
+    final lib = widget.engine.library.profiles;
     return Column(
       children: [
-        const Text('🔍', style: TextStyle(fontSize: 48)),
-        Text('CASO FECHADO', style: titulo(32)),
+        Row(
+          children: [
+            IconButton(
+              onPressed: () => setState(() => _step = _SetupStep.home),
+              icon: const Icon(Icons.arrow_back, color: Colors.white),
+            ),
+            Expanded(
+              child: Text('Jogadores (${_profiles.length})', style: titulo(22)),
+            ),
+            IconButton(
+              tooltip: 'Importar da biblioteca',
+              onPressed: lib.isEmpty
+                  ? () => ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text(
+                            'Biblioteca vazia. Salve perfis tocando em um jogador ou na Biblioteca.',
+                          ),
+                        ),
+                      )
+                  : () => _showLibraryPicker(context),
+              icon: const Icon(Icons.group_add_rounded, color: Colors.white),
+            ),
+          ],
+        ),
         const SizedBox(height: 4),
         const Text(
-          'Toque no avatar para escolher foto, cor ou emoji',
+          'Adicione ou toque em um jogador para editar nome, foto, cor ou emoji. As funções serão escolhidas no próximo passo.',
           textAlign: TextAlign.center,
           style: TextStyle(color: Colors.white70, fontSize: 13),
         ),
-        const SizedBox(height: 6),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            TextButton.icon(
-              onPressed: () => _showRolesGuide(context),
-              icon: const Icon(Icons.menu_book_rounded, color: Colors.white, size: 20),
-              label: const Text(
-                'Papéis',
-                style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
-              ),
-            ),
-            const SizedBox(width: 8),
-            TextButton.icon(
-              onPressed: () => _showDeckBuilder(context, widget.engine),
-              icon: const Icon(Icons.style_rounded, color: Colors.white, size: 20),
-              label: Text(
-                'Baralho (${widget.engine.enabledRoles.length})',
-                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 4),
+        const SizedBox(height: 12),
         Expanded(
           child: Panel(
-            padding: const EdgeInsets.all(12),
-            child: ListView.separated(
-              itemCount: _controllers.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 10),
-              itemBuilder: (_, i) {
-                final profile = _profiles[i];
-                return Row(
-                  children: [
-                    GestureDetector(
-                      onTap: () => _showAvatarEditor(
-                        context,
-                        profile,
-                        () => setState(() {}),
-                      ),
-                      child: PlayerAvatar(
-                        name: _controllers[i].text,
-                        emoji: profile.emoji,
-                        cor: profile.colorValue != null
-                            ? Color(profile.colorValue!)
-                            : null,
-                        photoPath: profile.photoPath,
-                        size: 46,
-                      ),
+            padding: const EdgeInsets.all(14),
+            child: GridView.count(
+              crossAxisCount: 4,
+              mainAxisSpacing: 14,
+              crossAxisSpacing: 10,
+              childAspectRatio: 0.78,
+              children: [
+                for (var i = 0; i < _profiles.length; i++)
+                  GestureDetector(
+                    onTap: () => _showPlayerEditor(
+                      context,
+                      _profiles[i],
+                      canRemove: _profiles.length > 4,
+                      onRemove: () {
+                        setState(() => _profiles.removeAt(i));
+                      },
+                      onSaveToLibrary: () => _saveToLibrary(_profiles[i]),
+                      onChanged: () => setState(() {}),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: TextField(
-                        controller: _controllers[i],
-                        onChanged: (v) => setState(() => profile.name = v),
-                        decoration: InputDecoration(
-                          isDense: true,
-                          filled: true,
-                          fillColor: const Color(0x33FFFFFF),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(14),
-                            borderSide: BorderSide.none,
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        PlayerAvatar(
+                          name: _profiles[i].name,
+                          emoji: _profiles[i].emoji,
+                          cor: _profiles[i].colorValue != null
+                              ? Color(_profiles[i].colorValue!)
+                              : null,
+                          photoPath: _profiles[i].photoPath,
+                          size: 58,
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          _profiles[i].name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
                           ),
                         ),
-                      ),
+                      ],
                     ),
-                  ],
-                );
-              },
+                  ),
+              ],
             ),
           ),
         ),
-        const SizedBox(height: 14),
-        Row(
-          children: [
-            ChunkyButton(
-              label: '−',
-              color: Cores.azul,
-              padH: 18,
-              onPressed: _controllers.length > 4
-                  ? () => setState(() {
-                        _controllers.removeLast().dispose();
-                        _profiles.removeLast();
-                      })
-                  : null,
-            ),
-            const SizedBox(width: 8),
-            ChunkyButton(
-              label: '+',
-              color: Cores.azul,
-              padH: 18,
-              onPressed: _controllers.length < 16
-                  ? () => setState(() {
-                        final name = 'Jogador ${_controllers.length + 1}';
-                        _profiles.add(PlayerProfile(name));
-                        _controllers.add(TextEditingController(text: name));
-                      })
-                  : null,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: ChunkyButton(
-                label: 'JOGAR',
-                expand: true,
-                onPressed: _start,
-              ),
-            ),
-          ],
+        const SizedBox(height: 12),
+        ChunkyButton(
+          label: 'Adicionar jogador',
+          color: Cores.azul,
+          expand: true,
+          onPressed: _profiles.length < 16
+              ? () => setState(() {
+                    _profiles.add(PlayerProfile('Jogador ${_profiles.length + 1}'));
+                  })
+              : null,
+        ),
+        ChunkyButton(
+          label: 'PRÓXIMO',
+          color: const Color(0xFFE91E63),
+          expand: true,
+          onPressed: _goToRoles,
         ),
       ],
     );
   }
+
+  Widget _buildRoles() {
+    final e = widget.engine;
+    final groups = [
+      ('Time dos Vilões', Cores.vermelho, Role.values.where((r) => r.vilao).toList()),
+      ('Time dos Inocentes', Cores.azul, Role.values.where((r) => r.inocente).toList()),
+      ('Neutros', Cores.dourado, Role.values.where((r) => r.neutro).toList()),
+    ];
+
+    return Column(
+      children: [
+        Row(
+          children: [
+            IconButton(
+              onPressed: () => setState(() => _step = _SetupStep.players),
+              icon: const Icon(Icons.arrow_back, color: Colors.white),
+            ),
+            Expanded(child: Text('Funções', style: titulo(22))),
+            if (e.randomRolesMode)
+              PopupMenuButton<String>(
+                icon: const Icon(Icons.tune_rounded, color: Colors.white),
+                onSelected: (v) {
+                  if (v == 'all') e.applyDeckPreset(Role.values.toSet());
+                  if (v == 'classic') e.applyDeckPreset(_classicRoles);
+                  if (v == 'essential') e.applyDeckPreset(_essentialRoles);
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'all', child: Text('Preset: Todos (31)')),
+                  PopupMenuItem(value: 'classic', child: Text('Preset: Clássico (17)')),
+                  PopupMenuItem(value: 'essential', child: Text('Preset: Essencial (5)')),
+                ],
+              ),
+          ],
+        ),
+        Panel(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Modo com funções aleatórias',
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                    ),
+                    Text(
+                      e.randomRolesMode
+                          ? '${e.enabledRoles.length} de ${Role.values.length} ativas no sorteio'
+                          : 'Selecionadas: ${e.exactTotalCount} / ${_profiles.length} jogadores',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: !e.randomRolesMode && e.exactTotalCount != _profiles.length
+                            ? Cores.dourado
+                            : Colors.white70,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Switch(
+                value: e.randomRolesMode,
+                activeThumbColor: const Color(0xFFE91E63),
+                onChanged: e.setRandomRolesMode,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        Expanded(
+          child: ListView(
+            children: [
+              for (final (label, color, roles) in groups) ...[
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Row(
+                    children: [
+                      Expanded(child: Divider(color: color.withValues(alpha: 0.45))),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        child: Text(label, style: titulo(14, cor: color)),
+                      ),
+                      Expanded(child: Divider(color: color.withValues(alpha: 0.45))),
+                    ],
+                  ),
+                ),
+                GridView.count(
+                  crossAxisCount: 3,
+                  mainAxisSpacing: 8,
+                  crossAxisSpacing: 8,
+                  childAspectRatio: 0.78,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  children: [
+                    for (final r in roles) _buildRoleCard(e, r),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        ChunkyButton(
+          label: 'COMEÇAR PARTIDA',
+          color: const Color(0xFFE91E63),
+          expand: true,
+          onPressed: _startGame,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildRoleCard(GameEngine e, Role r) {
+    final randomMode = e.randomRolesMode;
+    final enabled = randomMode
+        ? e.enabledRoles.contains(r)
+        : (e.exactRoleCounts[r] ?? 0) > 0;
+    final count = e.exactRoleCounts[r] ?? 0;
+    final locked = randomMode && (r == Role.assassino || r == Role.civil);
+
+    return GestureDetector(
+      onTap: randomMode && !locked
+          ? () => e.setRoleEnabled(r, !enabled)
+          : !randomMode
+              ? () => e.setExactRoleCount(r, count + 1)
+              : null,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          color: enabled ? const Color(0x77101028) : const Color(0x33101028),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: enabled ? r.cor : const Color(0x22FFFFFF),
+            width: enabled ? 2.5 : 1.5,
+          ),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(r.emoji, style: const TextStyle(fontSize: 32)),
+            Text(
+              r.nome,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+                color: enabled ? Colors.white : Colors.white54,
+              ),
+            ),
+            if (randomMode)
+              SizedBox(
+                height: 28,
+                child: Switch(
+                  value: enabled,
+                  activeThumbColor: const Color(0xFFE91E63),
+                  onChanged: locked ? null : (v) => e.setRoleEnabled(r, v),
+                ),
+              )
+            else
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  GestureDetector(
+                    onTap: count > 0 ? () => e.setExactRoleCount(r, count - 1) : null,
+                    child: Icon(
+                      Icons.remove_circle_outline,
+                      size: 20,
+                      color: count > 0 ? Colors.white : Colors.white24,
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    child: Text(
+                      '$count',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w900,
+                        color: count > 0 ? r.cor : Colors.white54,
+                      ),
+                    ),
+                  ),
+                  GestureDetector(
+                    onTap: () => e.setExactRoleCount(r, count + 1),
+                    child: const Icon(
+                      Icons.add_circle_outline,
+                      size: 20,
+                      color: Colors.white,
+                    ),
+                  ),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLibrary() {
+    final lib = widget.engine.library.profiles;
+    return Column(
+      children: [
+        Row(
+          children: [
+            IconButton(
+              onPressed: () => setState(() => _step = _SetupStep.home),
+              icon: const Icon(Icons.arrow_back, color: Colors.white),
+            ),
+            Expanded(child: Text('Biblioteca (${lib.length})', style: titulo(22))),
+          ],
+        ),
+        const SizedBox(height: 4),
+        const Text(
+          'Salve seus jogadores favoritos com foto, cor ou emoji para usar em qualquer partida.',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: Colors.white70, fontSize: 13),
+        ),
+        const SizedBox(height: 12),
+        Expanded(
+          child: Panel(
+            padding: const EdgeInsets.all(14),
+            child: lib.isEmpty
+                ? const Center(
+                    child: Text(
+                      'Nenhum jogador salvo ainda.\nToque no botão abaixo para adicionar!',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.white70, fontSize: 15),
+                    ),
+                  )
+                : GridView.count(
+                    crossAxisCount: 4,
+                    mainAxisSpacing: 14,
+                    crossAxisSpacing: 10,
+                    childAspectRatio: 0.78,
+                    children: [
+                      for (var i = 0; i < lib.length; i++)
+                        GestureDetector(
+                          onTap: () => _showPlayerEditor(
+                            context,
+                            lib[i],
+                            canRemove: true,
+                            onRemove: () {
+                              lib.removeAt(i);
+                              widget.engine.library.save();
+                              setState(() {});
+                            },
+                            onChanged: () {
+                              widget.engine.library.save();
+                              setState(() {});
+                            },
+                          ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              PlayerAvatar(
+                                name: lib[i].name,
+                                emoji: lib[i].emoji,
+                                cor: lib[i].colorValue != null
+                                    ? Color(lib[i].colorValue!)
+                                    : null,
+                                photoPath: lib[i].photoPath,
+                                size: 58,
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                lib[i].name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        ChunkyButton(
+          label: 'Novo perfil na biblioteca',
+          color: Cores.azul,
+          expand: true,
+          onPressed: () {
+            final p = PlayerProfile('Amigo ${lib.length + 1}');
+            lib.add(p);
+            widget.engine.library.save();
+            setState(() {});
+            _showPlayerEditor(
+              context,
+              p,
+              canRemove: true,
+              onRemove: () {
+                lib.remove(p);
+                widget.engine.library.save();
+                setState(() {});
+              },
+              onChanged: () {
+                widget.engine.library.save();
+                setState(() {});
+              },
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  void _saveToLibrary(PlayerProfile profile) {
+    final lib = widget.engine.library.profiles;
+    final idx = lib.indexWhere(
+      (x) => x.name.trim().toLowerCase() == profile.name.trim().toLowerCase(),
+    );
+    if (idx >= 0) {
+      lib[idx] = profile.copy();
+    } else {
+      lib.add(profile.copy());
+    }
+    widget.engine.library.save();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('${profile.name} salvo(a) na biblioteca!')),
+    );
+  }
+
+  void _showLibraryPicker(BuildContext context) {
+    final lib = widget.engine.library.profiles;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF1A1C3A),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => ListView(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
+        shrinkWrap: true,
+        children: [
+          Text('IMPORTAR DA BIBLIOTECA',
+              style: titulo(18), textAlign: TextAlign.center),
+          const SizedBox(height: 12),
+          for (final p in lib)
+            ListTile(
+              leading: PlayerAvatar(
+                name: p.name,
+                emoji: p.emoji,
+                cor: p.colorValue != null ? Color(p.colorValue!) : null,
+                photoPath: p.photoPath,
+                size: 42,
+              ),
+              title: Text(p.name, style: const TextStyle(fontWeight: FontWeight.bold)),
+              trailing: const Icon(Icons.add_circle_outline, color: Cores.verde),
+              onTap: () {
+                final exists = _profiles.any(
+                  (x) => x.name.trim().toLowerCase() == p.name.trim().toLowerCase(),
+                );
+                if (exists) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('${p.name} já está na lista.')),
+                  );
+                  return;
+                }
+                if (_profiles.length >= 16) return;
+                setState(() => _profiles.add(p.copy()));
+                Navigator.pop(ctx);
+              },
+            ),
+        ],
+      ),
+    );
+  }
 }
+
+const _classicRoles = {
+  Role.assassino,
+  Role.cumplice,
+  Role.chantagista,
+  Role.envenenador,
+  Role.detetive,
+  Role.medico,
+  Role.seguranca,
+  Role.vigia,
+  Role.jornalista,
+  Role.juiz,
+  Role.policial,
+  Role.testemunha,
+  Role.corno,
+  Role.esposa,
+  Role.valentao,
+  Role.civil,
+  Role.herdeiro,
+};
+
+const _essentialRoles = {
+  Role.assassino,
+  Role.detetive,
+  Role.medico,
+  Role.seguranca,
+  Role.civil,
+};
 
 Widget _reveal(GameEngine e) {
   final me = e.current;
@@ -1089,15 +1545,19 @@ class _DebateTimerState extends State<_DebateTimer> {
   }
 }
 
-// ---------- Personalizar avatar e Baralho ----------
+// ---------- Editor de jogador / avatar ----------
 
-void _showAvatarEditor(
+void _showPlayerEditor(
   BuildContext context,
-  PlayerProfile profile,
-  VoidCallback onChanged,
-) {
+  PlayerProfile profile, {
+  required bool canRemove,
+  VoidCallback? onRemove,
+  VoidCallback? onSaveToLibrary,
+  required VoidCallback onChanged,
+}) {
   const emojis = ['😎', '🦊', '🐱', '🐺', '👑', '🎭', '💀', '🕵️', '🔥', '🌟', '🍀', '💎'];
   final picker = ImagePicker();
+  final nameCtrl = TextEditingController(text: profile.name);
 
   showModalBottomSheet<void>(
     context: context,
@@ -1124,255 +1584,194 @@ void _showAvatarEditor(
         }
 
         return Padding(
-          padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 44,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: Colors.white30,
-                  borderRadius: BorderRadius.circular(4),
+          padding: EdgeInsets.fromLTRB(
+            20,
+            14,
+            20,
+            24 + MediaQuery.of(ctx).viewInsets.bottom,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 44,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.white30,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 14),
-              PlayerAvatar(
-                name: profile.name,
-                emoji: profile.emoji,
-                cor: profile.colorValue != null ? Color(profile.colorValue!) : null,
-                photoPath: profile.photoPath,
-                size: 84,
-              ),
-              const SizedBox(height: 12),
-              Text('PERSONALIZAR AVATAR', style: titulo(20)),
-              const SizedBox(height: 14),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  ElevatedButton.icon(
-                    onPressed: () => pickImage(ImageSource.gallery),
-                    icon: const Icon(Icons.photo_library_rounded),
-                    label: const Text('Galeria'),
-                  ),
-                  const SizedBox(width: 8),
-                  ElevatedButton.icon(
-                    onPressed: () => pickImage(ImageSource.camera),
-                    icon: const Icon(Icons.camera_alt_rounded),
-                    label: const Text('Câmera'),
-                  ),
-                  if (profile.photoPath != null) ...[
-                    const SizedBox(width: 8),
-                    IconButton(
-                      tooltip: 'Remover foto',
-                      onPressed: () {
-                        profile.photoPath = null;
-                        setModalState(() {});
-                        onChanged();
-                      },
-                      icon: const Icon(Icons.delete_outline, color: Cores.vermelho),
+                const SizedBox(height: 14),
+                PlayerAvatar(
+                  name: profile.name,
+                  emoji: profile.emoji,
+                  cor: profile.colorValue != null ? Color(profile.colorValue!) : null,
+                  photoPath: profile.photoPath,
+                  size: 80,
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: nameCtrl,
+                  onChanged: (v) {
+                    profile.name = v;
+                    setModalState(() {});
+                    onChanged();
+                  },
+                  decoration: InputDecoration(
+                    labelText: 'Nome do jogador',
+                    filled: true,
+                    fillColor: const Color(0x22FFFFFF),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide.none,
                     ),
-                  ],
-                ],
-              ),
-              const SizedBox(height: 14),
-              const Align(
-                alignment: Alignment.centerLeft,
-                child: Text('Cor de fundo', style: TextStyle(color: Colors.white70)),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 10,
-                runSpacing: 10,
-                children: [
-                  ChoiceChip(
-                    label: const Text('Auto'),
-                    selected: profile.colorValue == null,
-                    onSelected: (_) {
-                      profile.colorValue = null;
-                      setModalState(() {});
-                      onChanged();
-                    },
                   ),
-                  for (final c in PlayerAvatar.paleta)
-                    GestureDetector(
-                      onTap: () {
-                        profile.colorValue = c.toARGB32();
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    ElevatedButton.icon(
+                      onPressed: () => pickImage(ImageSource.gallery),
+                      icon: const Icon(Icons.photo_library_rounded),
+                      label: const Text('Galeria'),
+                    ),
+                    const SizedBox(width: 8),
+                    ElevatedButton.icon(
+                      onPressed: () => pickImage(ImageSource.camera),
+                      icon: const Icon(Icons.camera_alt_rounded),
+                      label: const Text('Câmera'),
+                    ),
+                    if (profile.photoPath != null) ...[
+                      const SizedBox(width: 8),
+                      IconButton(
+                        tooltip: 'Remover foto',
+                        onPressed: () {
+                          profile.photoPath = null;
+                          setModalState(() {});
+                          onChanged();
+                        },
+                        icon: const Icon(Icons.delete_outline, color: Cores.vermelho),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 12),
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text('Cor de fundo', style: TextStyle(color: Colors.white70)),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    ChoiceChip(
+                      label: const Text('Auto'),
+                      selected: profile.colorValue == null,
+                      onSelected: (_) {
+                        profile.colorValue = null;
                         setModalState(() {});
                         onChanged();
                       },
-                      child: Container(
-                        width: 32,
-                        height: 32,
-                        decoration: BoxDecoration(
-                          color: c,
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: profile.colorValue == c.toARGB32()
-                                ? Colors.white
-                                : Colors.transparent,
-                            width: 3,
+                    ),
+                    for (final c in PlayerAvatar.paleta)
+                      GestureDetector(
+                        onTap: () {
+                          profile.colorValue = c.toARGB32();
+                          setModalState(() {});
+                          onChanged();
+                        },
+                        child: Container(
+                          width: 32,
+                          height: 32,
+                          decoration: BoxDecoration(
+                            color: c,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: profile.colorValue == c.toARGB32()
+                                  ? Colors.white
+                                  : Colors.transparent,
+                              width: 3,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              const Align(
-                alignment: Alignment.centerLeft,
-                child: Text('Emoji', style: TextStyle(color: Colors.white70)),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  ChoiceChip(
-                    label: const Text('Inicial'),
-                    selected: profile.emoji == null && profile.photoPath == null,
-                    onSelected: (_) {
-                      profile.emoji = null;
-                      profile.photoPath = null;
-                      setModalState(() {});
-                      onChanged();
-                    },
-                  ),
-                  for (final em in emojis)
+                  ],
+                ),
+                const SizedBox(height: 12),
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text('Emoji', style: TextStyle(color: Colors.white70)),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
                     ChoiceChip(
-                      label: Text(em, style: const TextStyle(fontSize: 18)),
-                      selected: profile.emoji == em && profile.photoPath == null,
+                      label: const Text('Inicial'),
+                      selected: profile.emoji == null && profile.photoPath == null,
                       onSelected: (_) {
-                        profile.emoji = em;
+                        profile.emoji = null;
                         profile.photoPath = null;
                         setModalState(() {});
                         onChanged();
                       },
                     ),
-                ],
-              ),
-            ],
+                    for (final em in emojis)
+                      ChoiceChip(
+                        label: Text(em, style: const TextStyle(fontSize: 18)),
+                        selected: profile.emoji == em && profile.photoPath == null,
+                        onSelected: (_) {
+                          profile.emoji = em;
+                          profile.photoPath = null;
+                          setModalState(() {});
+                          onChanged();
+                        },
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    if (onSaveToLibrary != null)
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () {
+                            onSaveToLibrary();
+                            Navigator.pop(ctx);
+                          },
+                          icon: const Icon(Icons.bookmark_add_outlined),
+                          label: const Text('Salvar na biblioteca'),
+                        ),
+                      ),
+                    if (canRemove && onRemove != null) ...[
+                      if (onSaveToLibrary != null) const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: Cores.vermelho,
+                          ),
+                          onPressed: () {
+                            onRemove();
+                            Navigator.pop(ctx);
+                          },
+                          icon: const Icon(Icons.person_remove_outlined),
+                          label: const Text('Remover'),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+            ),
           ),
         );
       },
     ),
-  );
-}
-
-void _showDeckBuilder(BuildContext context, GameEngine engine) {
-  const classicRoles = {
-    Role.assassino,
-    Role.cumplice,
-    Role.chantagista,
-    Role.envenenador,
-    Role.detetive,
-    Role.medico,
-    Role.seguranca,
-    Role.vigia,
-    Role.jornalista,
-    Role.juiz,
-    Role.policial,
-    Role.testemunha,
-    Role.corno,
-    Role.esposa,
-    Role.valentao,
-    Role.civil,
-    Role.herdeiro,
-  };
-  const essentialRoles = {
-    Role.assassino,
-    Role.detetive,
-    Role.medico,
-    Role.seguranca,
-    Role.civil,
-  };
-
-  final groups = [
-    ('Time dos Vilões', Cores.vermelho, Role.values.where((r) => r.vilao).toList()),
-    ('Time dos Inocentes', Cores.azul, Role.values.where((r) => r.inocente).toList()),
-    ('Neutros', Cores.dourado, Role.values.where((r) => r.neutro).toList()),
-  ];
-
-  showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: const Color(0xFF1A1C3A),
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-    ),
-    builder: (ctx) => ListenableBuilder(
-      listenable: engine,
-      builder: (_, __) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.8,
-        maxChildSize: 0.94,
-        minChildSize: 0.45,
-        builder: (_, scrollCtrl) => ListView(
-          controller: scrollCtrl,
-          padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
-          children: [
-            Center(
-              child: Container(
-                width: 44,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: Colors.white30,
-                  borderRadius: BorderRadius.circular(4),
-                ),
-              ),
-            ),
-            const SizedBox(height: 14),
-            Text('BARALHO PERSONALIZADO', style: titulo(20), textAlign: TextAlign.center),
-            const SizedBox(height: 6),
-            Text(
-              '${engine.enabledRoles.length} de ${Role.values.length} papéis ativos',
-              textAlign: TextAlign.center,
-              style: const TextStyle(color: Colors.white70, fontSize: 13),
-            ),
-            const SizedBox(height: 10),
-            Wrap(
-              alignment: WrapAlignment.center,
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                ActionChip(
-                  label: const Text('Todos (31)'),
-                  onPressed: () => engine.applyDeckPreset(Role.values.toSet()),
-                ),
-                ActionChip(
-                  label: const Text('Clássico (17)'),
-                  onPressed: () => engine.applyDeckPreset(classicRoles),
-                ),
-                ActionChip(
-                  label: const Text('Essencial (5)'),
-                  onPressed: () => engine.applyDeckPreset(essentialRoles),
-                ),
-              ],
-            ),
-            for (final (label, color, roles) in groups) ...[
-              const SizedBox(height: 16),
-              Text(label.toUpperCase(), style: titulo(15, cor: color)),
-              const SizedBox(height: 6),
-              for (final r in roles)
-                SwitchListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  value: engine.enabledRoles.contains(r),
-                  onChanged: (r == Role.assassino || r == Role.civil)
-                      ? null
-                      : (v) => engine.setRoleEnabled(r, v),
-                  title: Text('${r.emoji} ${r.nome}',
-                      style: const TextStyle(fontWeight: FontWeight.bold)),
-                  subtitle: (r == Role.assassino || r == Role.civil)
-                      ? const Text('Obrigatório', style: TextStyle(fontSize: 12))
-                      : null,
-                ),
-            ],
-          ],
-        ),
-      ),
-    ),
-  );
+  ).whenComplete(nameCtrl.dispose);
 }
 
 // ---------- Guia de papéis e Diário ----------
