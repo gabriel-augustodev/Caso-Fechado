@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import '../game/models.dart';
@@ -254,6 +255,7 @@ class PlayerAvatar extends StatelessWidget {
   final bool alive;
   final String? emoji;
   final Color? cor;
+  final String? photoPath;
 
   const PlayerAvatar({
     super.key,
@@ -262,9 +264,10 @@ class PlayerAvatar extends StatelessWidget {
     this.alive = true,
     this.emoji,
     this.cor,
+    this.photoPath,
   });
 
-  static const _paleta = [
+  static const paleta = [
     Color(0xFFEF6C57),
     Color(0xFF3FA9F5),
     Color(0xFF5BC46E),
@@ -280,12 +283,14 @@ class PlayerAvatar extends StatelessWidget {
     for (final c in name.codeUnits) {
       h = (h * 31 + c) & 0x7fffffff;
     }
-    return _paleta[h % _paleta.length];
+    return paleta[h % paleta.length];
   }
 
   @override
   Widget build(BuildContext context) {
     final base = alive ? (cor ?? _corPorNome()) : const Color(0xFF6B7280);
+    final hasPhoto =
+        alive && photoPath != null && photoPath!.isNotEmpty && File(photoPath!).existsSync();
     final label = !alive
         ? '🪦'
         : (emoji ??
@@ -305,16 +310,25 @@ class PlayerAvatar extends StatelessWidget {
           BoxShadow(color: Color(0x55000000), offset: Offset(0, 4), blurRadius: 6),
         ],
       ),
-      child: Center(
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: size * 0.45,
-            fontWeight: FontWeight.w900,
-            color: Colors.white,
-          ),
-        ),
-      ),
+      child: hasPhoto
+          ? ClipOval(
+              child: Image.file(
+                File(photoPath!),
+                fit: BoxFit.cover,
+                width: size,
+                height: size,
+              ),
+            )
+          : Center(
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: size * 0.45,
+                  fontWeight: FontWeight.w900,
+                  color: Colors.white,
+                ),
+              ),
+            ),
     );
   }
 }

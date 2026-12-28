@@ -181,14 +181,39 @@ extension RoleInfo on Role {
           : 'Time dos Inocentes';
 }
 
+class PlayerProfile {
+  String name;
+  String? emoji;
+  int? colorValue;
+  String? photoPath;
+
+  PlayerProfile(this.name, {this.emoji, this.colorValue, this.photoPath});
+
+  PlayerProfile copy() => PlayerProfile(
+        name,
+        emoji: emoji,
+        colorValue: colorValue,
+        photoPath: photoPath,
+      );
+}
+
 class Player {
   final String name;
   final Role originalRole;
   Role role;
   bool alive = true;
+  final String? avatarEmoji;
+  final int? avatarColor;
+  final String? photoPath;
 
   /// Habilidades de uso único (jornalista, juiz, policial, testemunha, limpador, sabotador, camaleao).
   bool usedAbility = false;
 
-  Player(this.name, this.role) : originalRole = role;
+  Player(
+    this.name,
+    this.role, {
+    this.avatarEmoji,
+    this.avatarColor,
+    this.photoPath,
+  }) : originalRole = role;
 }

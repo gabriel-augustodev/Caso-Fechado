@@ -94,14 +94,36 @@ void main() {
       }
     });
 
-    test('reset preserva lastNames', () {
+    test('reset preserva lastNames e lastProfiles', () {
       final e = GameEngine();
-      final names = ['Ana', 'Beto', 'Clara', 'Davi'];
-      e.start(names);
+      final profiles = [
+        PlayerProfile('Ana', emoji: '🦊', colorValue: 0xFFEF6C57),
+        PlayerProfile('Beto'),
+        PlayerProfile('Clara'),
+        PlayerProfile('Davi'),
+      ];
+      e.start([for (final p in profiles) p.name], profiles: profiles);
+      expect(e.players.first.avatarEmoji, '🦊');
       e.reset();
       expect(e.phase, Phase.setup);
       expect(e.players, isEmpty);
-      expect(e.lastNames, names);
+      expect(e.lastNames, ['Ana', 'Beto', 'Clara', 'Davi']);
+      expect(e.lastProfiles.first.emoji, '🦊');
+    });
+
+    test('baralho personalizado respeita papéis habilitados e mute de som', () {
+      final e = GameEngine();
+      e.applyDeckPreset({Role.assassino, Role.detetive, Role.civil});
+      e.start(['A', 'B', 'C', 'D', 'E']);
+      for (final p in e.players) {
+        expect(
+          {Role.assassino, Role.detetive, Role.civil}.contains(p.role),
+          isTrue,
+        );
+      }
+      expect(e.sound.muted, isFalse);
+      e.toggleSound();
+      expect(e.sound.muted, isTrue);
     });
   });
 

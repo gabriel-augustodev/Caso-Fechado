@@ -1,12 +1,17 @@
 import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'models.dart';
+import 'sound.dart';
 
 enum Phase { setup, reveal, night, dawn, vote, voteResult, revenge, end }
 
 /// Máquina de estados do jogo (modo local, um celular para todos).
 class GameEngine extends ChangeNotifier {
   final _rng = Random();
+  final SoundService sound = SoundService();
+
+  /// Papéis habilitados para sorteio (baralho personalizado).
+  Set<Role> enabledRoles = Role.values.toSet();
 
   List<Player> players = [];
   Phase phase = Phase.setup;
@@ -55,8 +60,9 @@ class GameEngine extends ChangeNotifier {
   /// Jogador observado pelo camaleão.
   int? doppelTarget;
 
-  /// Nomes da última partida (preservados ao reiniciar).
+  /// Nomes e perfis da última partida (preservados ao reiniciar).
   List<String> lastNames = [];
+  List<PlayerProfile> lastProfiles = [];
 
   /// Testemunha que olhou na noite atual (só avisada aos vilões se sobreviver).
   int? witnessRevealed;
@@ -140,7 +146,27 @@ class GameEngine extends ChangeNotifier {
     Role.camaleao,
   ];
 
-  void start(List<String> names) {
+  void toggleSound() {
+    sound.muted = !sound.muted;
+    notifyListeners();
+  }
+
+  void setRoleEnabled(Role role, bool enabled) {
+    if (role == Role.assassino || role == Role.civil) return;
+    if (enabled) {
+      enabledRoles.add(role);
+    } else {
+      enabledRoles.remove(role);
+    }
+    notifyListeners();
+  }
+
+  void applyDeckPreset(Set<Role> roles) {
+    enabledRoles = {...roles, Role.assassino, Role.civil};
+    notifyListeners();
+  }
+
+  void start(List<String> names, {List<PlayerProfile>? profiles}) {
     final n = names.length;
     final nVil = n <= 5
         ? 1
@@ -150,20 +176,31 @@ class GameEngine extends ChangeNotifier {
                 ? 3
                 : 4;
 
+    final allowedHelpers = _helpers.where(enabledRoles.contains).toList()
+      ..shuffle(_rng);
     final roles = <Role>[Role.assassino];
-    roles.addAll(([..._helpers]..shuffle(_rng)).take(nVil - 1));
-    roles.addAll([Role.detetive, Role.medico]);
+    roles.addAll(allowedHelpers.take(nVil - 1));
+
+    if (enabledRoles.contains(Role.detetive) && roles.length < n - 1) {
+      roles.add(Role.detetive);
+    }
+    if (enabledRoles.contains(Role.medico) && roles.length < n - 1) {
+      roles.add(Role.medico);
+    }
 
     var specials = n - roles.length - 1; // sempre sobra pelo menos 1 civil
 
-    // Sorteia neutros respeitando tamanho mínimo e limite para manter o equilíbrio.
-    final eligibleNeutrals = _neutralPool.where((r) => switch (r) {
-          Role.bodeExpiatorio => n >= 5,
-          Role.cacadorCabecas => n >= 6,
-          Role.herdeiro || Role.camaleao => n >= 7,
-          Role.incendiario || Role.maniaco => n >= 8,
-          _ => false,
-        }).toList()
+    // Sorteia neutros respeitando tamanho mínimo e baralho personalizado.
+    final eligibleNeutrals = _neutralPool
+        .where(enabledRoles.contains)
+        .where((r) => switch (r) {
+              Role.bodeExpiatorio => n >= 5,
+              Role.cacadorCabecas => n >= 6,
+              Role.herdeiro || Role.camaleao => n >= 7,
+              Role.incendiario || Role.maniaco => n >= 8,
+              _ => false,
+            })
+        .toList()
       ..shuffle(_rng);
     final maxNeutrals = n < 5 ? 0 : (n <= 9 ? 1 : 2);
     final neutralCount = min(maxNeutrals, min(eligibleNeutrals.length, max(0, specials)));
@@ -171,19 +208,32 @@ class GameEngine extends ChangeNotifier {
     specials -= neutralCount;
 
     // Par de Confidentes pode entrar em mesas grandes (9+ jogadores).
-    if (n >= 9 && specials >= 2 && _rng.nextBool()) {
+    if (n >= 9 &&
+        enabledRoles.contains(Role.confidente) &&
+        specials >= 2 &&
+        _rng.nextBool()) {
       roles.addAll([Role.confidente, Role.confidente]);
       specials -= 2;
     }
 
-    final innPool = [..._innocentPool]..shuffle(_rng);
+    final innPool = _innocentPool.where(enabledRoles.contains).toList()
+      ..shuffle(_rng);
     roles.addAll(innPool.take(max(0, specials)));
     while (roles.length < n) {
       roles.add(Role.civil);
     }
     roles.shuffle(_rng);
 
-    players = [for (var i = 0; i < n; i++) Player(names[i], roles[i])];
+    players = [
+      for (var i = 0; i < n; i++)
+        Player(
+          names[i],
+          roles[i],
+          avatarEmoji: profiles?[i].emoji,
+          avatarColor: profiles?[i].colorValue,
+          photoPath: profiles?[i].photoPath,
+        ),
+    ];
 
     family = [];
     final h = players.indexWhere((p) => p.role == Role.herdeiro);
@@ -210,6 +260,9 @@ class GameEngine extends ChangeNotifier {
     }
 
     lastNames = List.unmodifiable(names);
+    lastProfiles = profiles != null
+        ? [for (final p in profiles) p.copy()]
+        : [for (final name in names) PlayerProfile(name)];
     day = 1;
     winner = null;
     nightPicks.clear();
@@ -259,6 +312,7 @@ class GameEngine extends ChangeNotifier {
       witnessRevealed = null;
       sabotageActor = null;
       igniteActor = null;
+      sound.play('night.wav');
     }
     if (p == Phase.vote) {
       votes.clear();
@@ -947,6 +1001,7 @@ class GameEngine extends ChangeNotifier {
 
     report = [...deaths, ...extras].join('\n\n');
     history.add('Noite $day\n$report');
+    sound.play('dawn.wav');
 
     if (pendingRevenge != null) {
       phase = Phase.dawn;
@@ -1001,6 +1056,7 @@ class GameEngine extends ChangeNotifier {
     }
     silenced.clear();
     history.add('Dia $day · Veredito\n$report');
+    sound.play('verdict.wav');
     day++;
 
     if (pendingRevenge != null && winner == null) {
@@ -1058,5 +1114,11 @@ class GameEngine extends ChangeNotifier {
     }
     phase = winner != null ? Phase.end : next;
     notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    sound.dispose();
+    super.dispose();
   }
 }
