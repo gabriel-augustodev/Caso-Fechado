@@ -61,14 +61,14 @@ class GameRoot extends StatelessWidget {
                 ),
                 Positioned(
                   top: 38,
-                  left: 16,
+                  right: 76,
                   child: IconButton(
                     tooltip: e.sound.muted ? 'Ativar som' : 'Silenciar som',
                     onPressed: e.toggleSound,
                     icon: Icon(
                       e.sound.muted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
                       color: Colors.white,
-                      size: 28,
+                      size: 26,
                       shadows: const [
                         Shadow(color: Color(0x99000000), offset: Offset(0, 2), blurRadius: 4),
                       ],
